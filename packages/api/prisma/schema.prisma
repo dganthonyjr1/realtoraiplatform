@@ -1,0 +1,153 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// One row per connected GHL sub-account (realtor/team). Everything else is
+/// scoped to a locationId so the platform is multi-tenant from day one.
+/// OAuth/PIT tokens are stored ENCRYPTED (AES-256-GCM) — see lib/crypto.ts.
+model GhlLocation {
+  id           String    @id @default(uuid())
+  locationId   String    @unique // GHL's location/sub-account id
+  name         String?
+  companyId    String?
+  /// Encrypted access token (null when using a global private-integration token)
+  accessToken  String?
+  /// Encrypted refresh token
+  refreshToken String?
+  tokenExpires DateTime?
+  scopes       String?
+  /// Per-location config (calendarId, pipelineIds, persona overrides, etc.)
+  settings     Json      @default("{}")
+  active       Boolean   @default(true)
+  installedAt  DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  aiInteractions    AiInteraction[]
+  contentAssets     ContentAsset[]
+  transactions      Transaction[]
+  reviews           Review[]
+  referralCampaigns ReferralCampaign[]
+}
+
+/// Raw webhook event log — audit trail + replay + idempotency dedupe key.
+model GhlEvent {
+  id          String    @id @default(uuid())
+  eventId     String    @unique // GHL's event/object id, used for dedupe
+  type        String
+  locationId  String
+  payload     Json
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  error       String?
+
+  @@index([locationId, type])
+}
+
+/// Every AI-generated message/call. Powers speed-to-lead, response-time and
+/// conversion reporting on the dashboard.
+model AiInteraction {
+  id          String      @id @default(uuid())
+  location    GhlLocation @relation(fields: [locationId], references: [locationId])
+  locationId  String
+  contactId   String
+  channel     String // SMS | Email | Voice
+  service     String // lead-response | receptionist
+  direction   String      @default("outbound") // outbound | inbound
+  language    String? // en | es
+  source      String? // Zillow | Website | Facebook | ...
+  prompt      String? // model input (for audit/debug)
+  content     String? // generated reply / transcript summary
+  latencyMs   Int? // end-to-end time from trigger to send
+  outcome     String? // replied | booked | qualified | unqualified | no-answer | error
+  converted   Boolean     @default(false) // set true when the lead later books/closes
+  createdAt   DateTime    @default(now())
+
+  @@index([locationId, createdAt])
+  @@index([locationId, service])
+}
+
+/// AI Content Studio output.
+model ContentAsset {
+  id         String      @id @default(uuid())
+  location   GhlLocation @relation(fields: [locationId], references: [locationId])
+  locationId String
+  type       String // listing-description | social-post | email-campaign | market-report | video-script
+  title      String?
+  content    String
+  meta       Json        @default("{}") // inputs used, target platform, etc.
+  status     String      @default("draft") // draft | approved | published
+  ghlAssetId String? // id once pushed to GHL social planner / email
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@index([locationId, type])
+}
+
+/// Local mirror of transaction milestones for revenue reporting.
+model Transaction {
+  id            String      @id @default(uuid())
+  location      GhlLocation @relation(fields: [locationId], references: [locationId])
+  locationId    String
+  opportunityId String      @unique // GHL opportunity id
+  contactId     String?
+  side          String? // buyer | seller
+  milestone     String // lead | appointment | under-contract | inspection | closing | closed | lost
+  saleAmount    Decimal?    @db.Decimal(12, 2)
+  commission    Decimal?    @db.Decimal(12, 2)
+  closedAt      DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([locationId, milestone])
+}
+
+/// Reviews mirrored for monitoring + reputation analytics.
+model Review {
+  id         String      @id @default(uuid())
+  location   GhlLocation @relation(fields: [locationId], references: [locationId])
+  locationId String
+  externalId String      @unique // provider review id
+  platform   String // google | facebook | zillow | ...
+  author     String?
+  rating     Int? // 1-5
+  text       String?
+  sentiment  String? // positive | neutral | negative
+  responded  Boolean     @default(false)
+  createdAt  DateTime    @default(now())
+
+  @@index([locationId, rating])
+}
+
+/// Scheduled lifecycle touches (anniversary / birthday / quarterly value).
+model ReferralCampaign {
+  id           String      @id @default(uuid())
+  location     GhlLocation @relation(fields: [locationId], references: [locationId])
+  locationId   String
+  contactId    String
+  kind         String // home-anniversary | birthday | quarterly-value
+  nextRunAt    DateTime
+  lastRunAt    DateTime?
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+
+  @@unique([contactId, kind])
+  @@index([locationId, nextRunAt])
+}
+
+/// Background job execution history (debugging/observability).
+model JobsLog {
+  id         String   @id @default(uuid())
+  queueName  String
+  jobId      String
+  status     String // completed | failed
+  error      String?
+  durationMs Int?
+  createdAt  DateTime @default(now())
+
+  @@index([queueName, status])
+}

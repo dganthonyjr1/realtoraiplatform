@@ -1,0 +1,25 @@
+{
+  "name": "sia-realtor-ai-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI operating system for real estate agents — a middleware layer on top of GoHighLevel that delivers sub-60-second AI lead response, an AI receptionist, an AI content studio, reputation & referral automation, and a realtor analytics dashboard.",
+  "workspaces": [
+    "packages/api",
+    "packages/dashboard"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace packages/api",
+    "dev:dashboard": "npm run dev --workspace packages/dashboard",
+    "build": "npm run build --workspace packages/api && npm run build --workspace packages/dashboard",
+    "typecheck": "npm run typecheck --workspace packages/api",
+    "test": "npm run test --workspace packages/api",
+    "lint": "npm run lint --workspace packages/api",
+    "db:migrate": "npm run db:migrate --workspace packages/api",
+    "db:generate": "npm run db:generate --workspace packages/api",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
